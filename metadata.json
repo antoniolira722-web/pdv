@@ -1,0 +1,6 @@
+{
+  "name": "Ovos do Grande — PDV e Estoque",
+  "description": "Sistema completo de ponto de venda (PDV) e controle de estoque para revenda de ovos, com gerenciamento de fiado, relatórios financeiros e integração com WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

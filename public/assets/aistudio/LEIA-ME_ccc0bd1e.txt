@@ -1,0 +1,14 @@
+OVOS DO GRANDE - PDV e estoque (versão para baixar)
+
+COMO USAR
+1. Descompacte esta pasta no computador.
+2. Dê dois cliques em index.html. O sistema abre no navegador (Chrome, Edge ou Firefox).
+3. Na primeira vez, cadastre seus produtos em Estoque > + Novo produto.
+
+IMPORTANTE
+- Nesta versão os dados ficam salvos no próprio navegador do computador.
+  Eles NÃO aparecem no celular nem na versão online do Claude.
+- Não limpe os "dados de navegação / cookies" do navegador, senão as vendas são apagadas.
+- Use sempre o mesmo navegador e o mesmo computador.
+- Os arquivos index.html e logo.png precisam ficar juntos na mesma pasta.
+- Funciona sem internet; com internet as letras ficam com a fonte original.
