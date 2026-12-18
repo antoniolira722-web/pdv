@@ -1,0 +1,16 @@
+{
+  "short_name": "Ovos do Grande",
+  "name": "Ovos do Grande — PDV e Estoque",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "type": "image/png",
+      "sizes": "192x192 512x512"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#1c1810",
+  "theme_color": "#e89b24",
+  "display": "standalone",
+  "orientation": "portrait"
+}

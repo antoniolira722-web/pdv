@@ -285,6 +285,73 @@ export default function App() {
     | null
   >(null);
 
+  // Modal Form States (top-level to prevent Rules of Hooks errors)
+  const [modalFundo, setModalFundo] = useState('100.00');
+  const [modalContado, setModalContado] = useState('');
+  const [modalSangriaValor, setModalSangriaValor] = useState('');
+  const [modalSangriaMotivo, setModalSangriaMotivo] = useState('Pagamento de despesa / fornecedor');
+  const [modalUserNome, setModalUserNome] = useState('');
+  const [modalUserUsuario, setModalUserUsuario] = useState('');
+  const [modalUserSenha, setModalUserSenha] = useState('');
+  const [modalUserCargo, setModalUserCargo] = useState<'admin' | 'caixa'>('caixa');
+  const [modalProdNome, setModalProdNome] = useState('');
+  const [modalProdTipo, setModalProdTipo] = useState<any>('branco');
+  const [modalProdPreco, setModalProdPreco] = useState('');
+  const [modalProdCusto, setModalProdCusto] = useState('');
+  const [modalProdMinimo, setModalProdMinimo] = useState('5');
+  const [modalProdEstoqueIni, setModalProdEstoqueIni] = useState('');
+  const [modalMovQtd, setModalMovQtd] = useState('');
+  const [modalMovCustoUnit, setModalMovCustoUnit] = useState('');
+  const [modalMovObs, setModalMovObs] = useState('');
+  const [modalCliNome, setModalCliNome] = useState('');
+  const [modalCliTel, setModalCliTel] = useState('');
+  const [modalCliEnd, setModalCliEnd] = useState('');
+  const [modalCliLimite, setModalCliLimite] = useState('');
+  const [modalCliObs, setModalCliObs] = useState('');
+  const [modalReceberFormaPag, setModalReceberFormaPag] = useState('Dinheiro');
+
+  const openModal = (modal: typeof activeModal) => {
+    setActiveModal(modal);
+    if (!modal) return;
+    if (modal.type === 'abrir_caixa') {
+      setModalFundo('100.00');
+    } else if (modal.type === 'fechar_caixa') {
+      const expectedCash = (currentCaixa?.fundoTroco || 0) + Object.values(vendas).filter(v => v.status === 'ok' && v.pag === 'Dinheiro' && new Date(v.ts).toISOString().slice(0, 10) === todayKey).reduce((s, v) => s + v.total, 0) - (currentCaixa?.sangrias || []).reduce((s, sg) => s + sg.valor, 0);
+      setModalContado(String(expectedCash.toFixed(2)));
+    } else if (modal.type === 'sangria') {
+      setModalSangriaValor('');
+      setModalSangriaMotivo('Pagamento de despesa / fornecedor');
+    } else if (modal.type === 'usuario_form') {
+      const existing = modal.id ? usuarios[modal.id] : null;
+      setModalUserNome(existing?.nome || '');
+      setModalUserUsuario(existing?.usuario || '');
+      setModalUserSenha(existing?.senha || '');
+      setModalUserCargo(existing?.cargo || 'caixa');
+    } else if (modal.type === 'produto') {
+      const existing = modal.id ? produtos[modal.id] : null;
+      setModalProdNome(existing?.nome || '');
+      setModalProdTipo(existing?.tipo || 'branco');
+      setModalProdPreco(existing ? String(existing.preco) : '');
+      setModalProdCusto(existing ? String(existing.custo) : '');
+      setModalProdMinimo(existing ? String(existing.minimo) : '5');
+      setModalProdEstoqueIni('');
+    } else if (modal.type === 'mov') {
+      const p = produtos[modal.id];
+      setModalMovQtd('');
+      setModalMovCustoUnit(p ? String(p.custo || '') : '');
+      setModalMovObs('');
+    } else if (modal.type === 'cliente') {
+      const existing = modal.id ? clientes[modal.id] : null;
+      setModalCliNome(existing?.nome || modal.preName || '');
+      setModalCliTel(existing?.tel || '');
+      setModalCliEnd(existing?.end || '');
+      setModalCliLimite(existing ? (existing.limite ? String(existing.limite) : '') : '');
+      setModalCliObs(existing?.obs || '');
+    } else if (modal.type === 'receber') {
+      setModalReceberFormaPag('Dinheiro');
+    }
+  };
+
   // Toast helper
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -458,14 +525,14 @@ export default function App() {
     }
     const cr = findClientByName(cliName);
     if (pag === 'Fiado' && !cr) {
-      setActiveModal({ type: 'cliente', preName: cliName });
+      openModal({ type: 'cliente', preName: cliName });
       showToast('Cadastre o cliente para vender fiado');
       return;
     }
     if (pag === 'Fiado' && cr && cr.limite > 0) {
       const dv = debtOfClient(cr.id);
       if (dv + cartTotal > cr.limite) {
-        setActiveModal({
+        openModal({
           type: 'ask',
           msg: `${cr.nome} já deve ${brl(dv)}. Com esta venda passa do limite de ${brl(cr.limite)}. Vender mesmo assim?`,
           label: 'Vender mesmo assim',
@@ -1777,6 +1844,23 @@ export default function App() {
             {activeModal.type === 'cupom' && (() => {
               const v = activeModal.sale;
               const cupText = generateCupomText(v);
+              
+              const getWhatsAppCupomLink = () => {
+                let phone = '';
+                if (v.clienteId && clientes[v.clienteId]?.tel) {
+                  phone = clientes[v.clienteId].tel;
+                } else if (v.cliente) {
+                  const c = findClientByName(v.cliente);
+                  if (c?.tel) phone = c.tel;
+                }
+                let d = phone.replace(/\D/g, '');
+                if (d.length === 10 || d.length === 11) d = '55' + d;
+                if (d.length < 12) return '';
+                return `https://wa.me/${d}?text=${encodeURIComponent(cupText)}`;
+              };
+
+              const waLink = getWhatsAppCupomLink();
+
               return (
                 <div className="space-y-4">
                   <div className="flex justify-between items-center">
@@ -1788,20 +1872,79 @@ export default function App() {
                   <pre className="p-4 bg-neutral-50 dark:bg-neutral-900 rounded-xl text-xs font-mono overflow-x-auto leading-relaxed border border-neutral-200 dark:border-neutral-800">
                     {cupText}
                   </pre>
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => {
+                        const printWindow = window.open('', '_blank', 'width=350,height=600');
+                        if (printWindow) {
+                          printWindow.document.write(`
+                            <html>
+                              <head>
+                                <title>Cupom #${v.num}</title>
+                                <style>
+                                  body { font-family: 'Courier New', Courier, monospace; font-size: 12px; width: 300px; margin: 0 auto; padding: 10px; color: #000; }
+                                  pre { white-space: pre-wrap; font-family: 'Courier New', Courier, monospace; }
+                                </style>
+                              </head>
+                              <body>
+                                <pre>${cupText}</pre>
+                                <script>
+                                  window.onload = () => { window.print(); window.close(); };
+                                </script>
+                              </body>
+                            </html>
+                          `);
+                          printWindow.document.close();
+                        }
+                      }}
+                      className="py-2.5 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>Imprimir</span>
+                    </button>
                     <button
                       onClick={() => {
                         navigator.clipboard.writeText(cupText);
                         showToast('Cupom copiado para a área de transferência!');
                       }}
-                      className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2"
+                      className="py-2.5 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2"
                     >
                       <Copy className="w-4 h-4" />
                       <span>Copiar</span>
                     </button>
+                    {waLink ? (
+                      <a
+                        href={waLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="py-2.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 shadow"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>Enviar WhatsApp</span>
+                      </a>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          const telInput = prompt('Informe o número do WhatsApp do cliente (com DDD):');
+                          if (telInput) {
+                            let d = telInput.replace(/\D/g, '');
+                            if (d.length === 10 || d.length === 11) d = '55' + d;
+                            if (d.length >= 12) {
+                              window.open(`https://wa.me/${d}?text=${encodeURIComponent(cupText)}`, '_blank');
+                            } else {
+                              showToast('Número de telefone inválido.');
+                            }
+                          }
+                        }}
+                        className="py-2.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 shadow"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>Enviar WhatsApp</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setActiveModal(null)}
-                      className="flex-1 py-2.5 bg-[#e89b24] text-[#1c1810] font-bold rounded-xl text-sm shadow"
+                      className="py-2.5 bg-[#e89b24] text-[#1c1810] font-bold rounded-xl text-sm shadow"
                     >
                       Fechar
                     </button>
@@ -1811,12 +1954,10 @@ export default function App() {
             })()}
 
             {/* ABRIR CAIXA MODAL */}
-            {activeModal.type === 'abrir_caixa' && (() => {
-              const [fundo, setFundo] = useState('100.00');
-
-              const handleAbrir = async (e: React.FormEvent) => {
+            {activeModal.type === 'abrir_caixa' && (
+              <form onSubmit={async (e) => {
                 e.preventDefault();
-                const fundoVal = parseFloat(fundo.replace(',', '.')) || 0;
+                const fundoVal = parseFloat(modalFundo.replace(',', '.')) || 0;
                 const cxObj: CashRegister = {
                   id: todayKey,
                   data: todayKey,
@@ -1834,60 +1975,54 @@ export default function App() {
                 } catch {
                   showToast('Erro ao abrir caixa.');
                 }
-              };
-
-              return (
-                <form onSubmit={handleAbrir} className="space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h2 className="text-xl font-bold font-['Archivo']">Abertura de Caixa</h2>
-                    <button type="button" onClick={() => setActiveModal(null)} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <p className="text-sm text-neutral-500">Informe o valor inicial do fundo de troco para iniciar as vendas do dia.</p>
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-500 mb-1 block">Fundo de Troco (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      autoFocus
-                      value={fundo}
-                      onChange={e => setFundo(e.target.value)}
-                      placeholder="100.00"
-                      className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
-                    />
-                  </div>
-                  <div className="flex gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveModal(null)}
-                      className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 font-bold rounded-xl text-sm"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 py-2.5 bg-green-600 text-white font-bold rounded-xl text-sm shadow"
-                    >
-                      Abrir Caixa
-                    </button>
-                  </div>
-                </form>
-              );
-            })()}
+              }} className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <h2 className="text-xl font-bold font-['Archivo']">Abertura de Caixa</h2>
+                  <button type="button" onClick={() => setActiveModal(null)} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-sm text-neutral-500">Informe o valor inicial do fundo de troco para iniciar as vendas do dia.</p>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 mb-1 block">Fundo de Troco (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    autoFocus
+                    value={modalFundo}
+                    onChange={e => setModalFundo(e.target.value)}
+                    placeholder="100.00"
+                    className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
+                  />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 font-bold rounded-xl text-sm"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-green-600 text-white font-bold rounded-xl text-sm shadow"
+                  >
+                    Abrir Caixa
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* FECHAR CAIXA MODAL */}
             {activeModal.type === 'fechar_caixa' && (() => {
               const cx = currentCaixa;
-              const totalVendasHoje = todayVendas.reduce((s, v) => s + v.total, 0);
               const totalSangrias = (cx?.sangrias || []).reduce((s, sg) => s + sg.valor, 0);
               const expectedCash = (cx?.fundoTroco || 0) + todayDinheiroTotal - totalSangrias;
-              const [contado, setContado] = useState(String(expectedCash));
 
               const handleFechar = async (e: React.FormEvent) => {
                 e.preventDefault();
-                const contadoVal = parseFloat(contado.replace(',', '.')) || 0;
+                const contadoVal = parseFloat(modalContado.replace(',', '.')) || 0;
                 if (!cx) return;
 
                 const closedObj: CashRegister = {
@@ -1931,8 +2066,8 @@ export default function App() {
                       step="0.01"
                       required
                       autoFocus
-                      value={contado}
-                      onChange={e => setContado(e.target.value)}
+                      value={modalContado}
+                      onChange={e => setModalContado(e.target.value)}
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
                     />
                   </div>
@@ -1956,19 +2091,16 @@ export default function App() {
             })()}
 
             {/* SANGRIA MODAL */}
-            {activeModal.type === 'sangria' && (() => {
-              const [valor, setValor] = useState('');
-              const [motivo, setMotivo] = useState('Pagamento de despesa / fornecedor');
-
-              const handleSangria = async (e: React.FormEvent) => {
+            {activeModal.type === 'sangria' && (
+              <form onSubmit={async (e) => {
                 e.preventDefault();
-                const vNum = parseFloat(valor.replace(',', '.')) || 0;
+                const vNum = parseFloat(modalSangriaValor.replace(',', '.')) || 0;
                 if (vNum <= 0 || !currentCaixa) return;
 
                 const newSangria = {
                   ts: Date.now(),
                   valor: vNum,
-                  motivo: motivo.trim() || 'Retirada de dinheiro',
+                  motivo: modalSangriaMotivo.trim() || 'Retirada de dinheiro',
                   operador: currentUser?.nome || currentUser?.usuario || 'Operador'
                 };
 
@@ -1984,58 +2116,54 @@ export default function App() {
                 } catch {
                   showToast('Erro ao registrar sangria.');
                 }
-              };
-
-              return (
-                <form onSubmit={handleSangria} className="space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h2 className="text-xl font-bold font-['Archivo']">Registrar Sangria</h2>
-                    <button type="button" onClick={() => setActiveModal(null)} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <p className="text-sm text-neutral-500">Retirada de dinheiro do caixa para pagamentos ou sangria.</p>
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-500 mb-1 block">Valor da Retirada (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      autoFocus
-                      value={valor}
-                      onChange={e => setValor(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-500 mb-1 block">Motivo</label>
-                    <input
-                      type="text"
-                      required
-                      value={motivo}
-                      onChange={e => setMotivo(e.target.value)}
-                      className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
-                    />
-                  </div>
-                  <div className="flex gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveModal(null)}
-                      className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 font-bold rounded-xl text-sm"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 py-2.5 bg-[#e89b24] text-[#1c1810] font-bold rounded-xl text-sm shadow"
-                    >
-                      Confirmar Sangria
-                    </button>
-                  </div>
-                </form>
-              );
-            })()}
+              }} className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <h2 className="text-xl font-bold font-['Archivo']">Registrar Sangria</h2>
+                  <button type="button" onClick={() => setActiveModal(null)} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-sm text-neutral-500">Retirada de dinheiro do caixa para pagamentos ou sangria.</p>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 mb-1 block">Valor da Retirada (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    autoFocus
+                    value={modalSangriaValor}
+                    onChange={e => setModalSangriaValor(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 mb-1 block">Motivo</label>
+                  <input
+                    type="text"
+                    required
+                    value={modalSangriaMotivo}
+                    onChange={e => setModalSangriaMotivo(e.target.value)}
+                    className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
+                  />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 font-bold rounded-xl text-sm"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-[#e89b24] text-[#1c1810] font-bold rounded-xl text-sm shadow"
+                  >
+                    Confirmar Sangria
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* USUARIOS MODAL */}
             {activeModal.type === 'usuarios' && (() => {
@@ -2694,7 +2822,6 @@ export default function App() {
               const clienteObj = clientes[clienteKey];
               const nomeCli = clienteObj?.nome || openVs[0]?.cliente || 'Cliente';
               const totalDevendo = openVs.reduce((s, v) => s + (v.total || 0), 0);
-              const [formaPag, setFormaPag] = useState('Dinheiro');
 
               const handleConfirmReceber = async (e: React.FormEvent) => {
                 e.preventDefault();
@@ -2705,7 +2832,7 @@ export default function App() {
                       ...v,
                       fiadoPago: true,
                       pagoEm: now,
-                      pagoCom: formaPag
+                      pagoCom: modalReceberFormaPag
                     });
                   }
                   setActiveModal(null);
@@ -2738,8 +2865,8 @@ export default function App() {
                   <div>
                     <label className="text-xs font-semibold text-neutral-500 mb-1 block">Forma de Pagamento</label>
                     <select
-                      value={formaPag}
-                      onChange={e => setFormaPag(e.target.value)}
+                      value={modalReceberFormaPag}
+                      onChange={e => setModalReceberFormaPag(e.target.value)}
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
                     >
                       {PAGS.filter(p => p !== 'Fiado').map(p => (
