@@ -1,10 +1,14 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps, deleteApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  deleteUser,
   type User as FirebaseUser
 } from 'firebase/auth';
 import {
@@ -26,7 +30,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp({
+const config = {
   apiKey: firebaseConfig.apiKey,
   authDomain: firebaseConfig.authDomain,
   projectId: firebaseConfig.projectId,
@@ -34,17 +38,52 @@ const app = initializeApp({
   messagingSenderId: firebaseConfig.messagingSenderId,
   appId: firebaseConfig.appId,
   measurementId: firebaseConfig.measurementId
-});
+};
+
+const app = initializeApp(config);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'antoniolira722@gmail.com';
+export const USERNAME_DOMAIN = 'ovosdogrande.app';
 
-export function normalizeEmailId(email: string): string {
-  return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+/**
+ * Converts a short username (e.g. "admin" or "joao") to an internal email
+ * for Firebase Auth Email/Password, or preserves a full email if "@" is present.
+ */
+export function resolveLoginEmail(input: string): { usuario: string; email: string } {
+  const cleaned = input.trim().toLowerCase();
+  if (cleaned.includes('@')) {
+    const localPart = cleaned.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'usuario';
+    return { usuario: localPart.slice(0, 60), email: cleaned.slice(0, 160) };
+  }
+  const safeUser = cleaned.replace(/[^a-z0-9._-]/g, '');
+  return {
+    usuario: safeUser.slice(0, 60),
+    email: `${safeUser}@${USERNAME_DOMAIN}`.slice(0, 160)
+  };
+}
+
+/**
+ * Creates a Firebase Auth Email/Password account using an isolated secondary
+ * app instance so the currently signed-in Admin session is never interrupted.
+ */
+export async function createOperatorAuthAccount(
+  email: string,
+  password: string
+): Promise<string> {
+  const appName = 'odg-operator-creator';
+  const existing = getApps().find(a => a.name === appName);
+  const secondaryApp = existing || initializeApp(config, appName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    const uid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return uid;
+  } finally {
+    await deleteApp(secondaryApp).catch(() => {});
+  }
 }
 
 export enum OperationType {
@@ -126,7 +165,12 @@ export {
   writeBatch,
   serverTimestamp,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  deleteUser,
   type FirebaseUser
 };

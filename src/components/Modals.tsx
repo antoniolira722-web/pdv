@@ -15,8 +15,11 @@ import {
   deleteDoc,
   writeBatch,
   serverTimestamp,
-  normalizeEmailId,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  resolveLoginEmail,
+  createOperatorAuthAccount,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   OperationType,
   handleFirestoreError
 } from '../firebase';
@@ -114,6 +117,7 @@ export function Modals(props: ModalsProps) {
         {activeModal.type === 'usuarios' && (
           <UsuariosModal
             usuarios={props.usuarios}
+            currentUserId={props.currentUser.id}
             setActiveModal={setActiveModal}
             showToast={props.showToast}
           />
@@ -125,6 +129,13 @@ export function Modals(props: ModalsProps) {
             existing={activeModal.id ? props.usuarios[activeModal.id] : null}
             setActiveModal={setActiveModal}
             showToast={props.showToast}
+          />
+        )}
+
+        {activeModal.type === 'alterar_senha' && (
+          <AlterarSenhaModal
+            showToast={props.showToast}
+            onClose={() => setActiveModal(null)}
           />
         )}
 
@@ -717,10 +728,12 @@ function SangriaModal({
 // --- Usuarios Modal ---
 function UsuariosModal({
   usuarios,
+  currentUserId,
   setActiveModal,
   showToast
 }: {
   usuarios: Record<string, AppUser>;
+  currentUserId: string;
   setActiveModal: (m: ActiveModal) => void;
   showToast: (m: string) => void;
 }) {
@@ -729,13 +742,13 @@ function UsuariosModal({
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <h2 className="text-xl font-bold font-['Archivo']">Equipe Autorizada</h2>
+        <h2 className="text-xl font-bold font-['Archivo']">Gerenciar Usuários</h2>
         <button type="button" onClick={() => setActiveModal(null)} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
           <X className="w-5 h-5" />
         </button>
       </div>
       <div className="flex justify-between items-center gap-2">
-        <p className="text-xs text-neutral-500">Contas Google autorizadas a acessar o PDV.</p>
+        <p className="text-xs text-neutral-500">Operadores e administradores cadastrados no PDV.</p>
         <button
           type="button"
           onClick={() => setActiveModal({ type: 'usuario_form' })}
@@ -747,21 +760,26 @@ function UsuariosModal({
       </div>
       <div className="space-y-2 max-h-64 overflow-y-auto">
         {usersList.map(u => {
-          const isOwner = u.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+          const isMe = u.id === currentUserId;
           const isLegacy = !u.email;
+          const isActive = u.ativo !== false;
           return (
             <div
               key={u.id}
               className="flex items-center justify-between gap-2 p-3 bg-neutral-50 dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800"
             >
               <div className="min-w-0">
-                <div className="font-semibold text-sm truncate">{u.nome}</div>
-                <div className="text-xs text-neutral-500 truncate">
-                  {u.email || `Cadastro antigo (${u.usuario || u.id}) — remova`}
+                <div className="font-semibold text-sm truncate">
+                  {u.nome}{' '}
+                  <span className="text-xs font-normal text-neutral-500">({u.usuario || u.id})</span>
                 </div>
-                <div className="text-[11px] text-[#e89b24] uppercase font-bold mt-0.5">
-                  {u.cargo === 'admin' ? 'Administrador' : 'Caixa / Operador'}
-                  {isOwner ? ' · Proprietário' : ''}
+                <div className="text-[11px] flex items-center gap-2 mt-0.5">
+                  <span className="text-[#e89b24] uppercase font-bold">
+                    {u.cargo === 'admin' ? 'Administrador' : 'Caixa'}
+                  </span>
+                  {isMe && <span className="text-neutral-500 font-semibold">· Você</span>}
+                  {!isActive && <span className="text-red-500 font-bold">· Bloqueado</span>}
+                  {isLegacy && <span className="text-amber-600 font-semibold">· Cadastro antigo</span>}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -774,14 +792,14 @@ function UsuariosModal({
                     Editar
                   </button>
                 )}
-                {!isOwner && (
+                {!isMe && (
                   <button
                     type="button"
                     onClick={() =>
                       setActiveModal({
                         type: 'ask',
-                        msg: `Remover o acesso de "${u.nome}" (${u.email || u.usuario || u.id})?`,
-                        label: 'Remover acesso',
+                        msg: `Remover o usuário "${u.nome}" (${u.usuario || u.id})? Ele perderá o acesso imediatamente.`,
+                        label: 'Remover',
                         danger: true,
                         onConfirm: async () => {
                           try {
@@ -807,9 +825,7 @@ function UsuariosModal({
           );
         })}
         {usersList.length === 0 && (
-          <p className="text-xs text-neutral-400 text-center py-6">
-            Apenas o proprietário ({BOOTSTRAPPED_ADMIN_EMAIL}) está autorizado no momento.
-          </p>
+          <p className="text-xs text-neutral-400 text-center py-6">Nenhum usuário cadastrado.</p>
         )}
       </div>
       <div className="pt-2">
@@ -838,49 +854,75 @@ function UsuarioFormModal({
   showToast: (m: string) => void;
 }) {
   const [nome, setNome] = useState(existing?.nome || '');
-  const [email, setEmail] = useState(existing?.email || '');
+  const [usuario, setUsuario] = useState(existing?.usuario || '');
+  const [senha, setSenha] = useState('');
   const [cargo, setCargo] = useState<'admin' | 'caixa'>(existing?.cargo || 'caixa');
+  const [ativo, setAtivo] = useState<boolean>(existing ? existing.ativo !== false : true);
   const [saving, setSaving] = useState(false);
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanNome = nome.trim().slice(0, 100);
-    const cleanEmail = email.trim().toLowerCase().slice(0, 160);
-
-    if (!cleanNome || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      showToast('Informe um nome e um e-mail Google válido.');
+    if (!cleanNome) {
+      showToast('Informe o nome completo.');
       return;
     }
 
-    const docId = uid || normalizeEmailId(cleanEmail);
     setSaving(true);
     try {
       if (uid && existing) {
-        await updateDoc(doc(db, 'usuarios', docId), {
+        await updateDoc(doc(db, 'usuarios', uid), {
           nome: cleanNome,
           cargo,
+          ativo,
           updatedAt: serverTimestamp()
         });
+        setActiveModal({ type: 'usuarios' });
+        showToast('Usuário atualizado com sucesso!');
       } else {
-        await setDoc(doc(db, 'usuarios', docId), {
-          id: docId,
+        const resolved = resolveLoginEmail(usuario);
+        if (resolved.usuario.length < 2) {
+          showToast('O nome de usuário deve ter pelo menos 2 letras ou números.');
+          setSaving(false);
+          return;
+        }
+        if (senha.length < 6) {
+          showToast('A senha deve ter pelo menos 6 caracteres.');
+          setSaving(false);
+          return;
+        }
+
+        const newUid = await createOperatorAuthAccount(resolved.email, senha);
+        await setDoc(doc(db, 'usuarios', newUid), {
+          id: newUid,
           nome: cleanNome,
-          email: cleanEmail,
+          usuario: resolved.usuario,
+          email: resolved.email,
           cargo,
+          ativo: true,
           updatedAt: serverTimestamp()
         });
+        setActiveModal({ type: 'usuarios' });
+        showToast(`Usuário "${resolved.usuario}" criado com sucesso!`);
       }
-      setActiveModal({ type: 'usuarios' });
-      showToast('Usuário salvo com sucesso!');
-    } catch (error) {
-      try {
-        handleFirestoreError(
-          error,
-          uid ? OperationType.UPDATE : OperationType.CREATE,
-          `usuarios/${docId}`
-        );
-      } catch {
-        showToast('Erro ao salvar usuário.');
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        showToast('Este nome de usuário já está cadastrado. Escolha outro.');
+      } else if (code === 'auth/weak-password') {
+        showToast('A senha precisa ter pelo menos 6 caracteres.');
+      } else if (code === 'auth/operation-not-allowed') {
+        showToast('Ative o login "E-mail/senha" no Firebase Console > Authentication.');
+      } else {
+        try {
+          handleFirestoreError(
+            error,
+            uid ? OperationType.UPDATE : OperationType.CREATE,
+            `usuarios/${uid || 'new'}`
+          );
+        } catch {
+          showToast('Erro ao salvar usuário.');
+        }
       }
     } finally {
       setSaving(false);
@@ -890,7 +932,7 @@ function UsuarioFormModal({
   return (
     <form onSubmit={handleSaveUser} className="space-y-4">
       <div className="flex justify-between items-center">
-        <h2 className="text-xl font-bold font-['Archivo']">{uid ? 'Editar Usuário' : 'Autorizar Usuário'}</h2>
+        <h2 className="text-xl font-bold font-['Archivo']">{uid ? 'Editar Usuário' : 'Novo Usuário'}</h2>
         <button
           type="button"
           onClick={() => setActiveModal({ type: 'usuarios' })}
@@ -911,22 +953,33 @@ function UsuarioFormModal({
           className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
         />
       </div>
-      <div>
-        <label className="text-xs font-semibold text-neutral-500 mb-1 block">E-mail Google</label>
-        <input
-          type="email"
-          required
-          disabled={Boolean(uid)}
-          maxLength={160}
-          value={email}
-          onChange={e => setEmail(e.target.value)}
-          placeholder="operador@gmail.com"
-          className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 disabled:opacity-60 text-sm"
-        />
+      <div className={uid ? '' : 'grid grid-cols-2 gap-3'}>
+        <div>
+          <label className="text-xs font-semibold text-neutral-500 mb-1 block">Usuário (Login)</label>
+          <input
+            type="text"
+            required
+            disabled={Boolean(uid)}
+            maxLength={60}
+            value={usuario}
+            onChange={e => setUsuario(e.target.value)}
+            placeholder="Ex: joao"
+            className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 disabled:opacity-60 text-sm"
+          />
+        </div>
         {!uid && (
-          <p className="text-[11px] text-neutral-500 mt-1">
-            O operador entrará usando este e-mail com o botão "Entrar com Google".
-          </p>
+          <div>
+            <label className="text-xs font-semibold text-neutral-500 mb-1 block">Senha (mín. 6)</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={senha}
+              onChange={e => setSenha(e.target.value)}
+              placeholder="••••••"
+              className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
+            />
+          </div>
         )}
       </div>
       <div>
@@ -940,6 +993,17 @@ function UsuarioFormModal({
           <option value="admin">Administrador (Acesso total)</option>
         </select>
       </div>
+      {uid && (
+        <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer">
+          <input
+            type="checkbox"
+            checked={ativo}
+            onChange={e => setAtivo(e.target.checked)}
+            className="w-4 h-4 accent-[#e89b24]"
+          />
+          <span>Usuário ativo (pode entrar no sistema)</span>
+        </label>
+      )}
       <div className="flex gap-2 pt-2">
         <button
           type="button"
@@ -954,6 +1018,116 @@ function UsuarioFormModal({
           className="flex-1 py-2.5 bg-[#e89b24] hover:bg-[#d4891b] disabled:opacity-50 text-[#1c1810] font-bold rounded-xl text-sm shadow"
         >
           {saving ? 'Salvando...' : 'Salvar Usuário'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// --- Alterar Senha Modal ---
+function AlterarSenhaModal({
+  showToast,
+  onClose
+}: {
+  showToast: (m: string) => void;
+  onClose: () => void;
+}) {
+  const [senhaAtual, setSenhaAtual] = useState('');
+  const [novaSenha, setNovaSenha] = useState('');
+  const [confirmar, setConfirmar] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (novaSenha.length < 6) {
+      showToast('A nova senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (novaSenha !== confirmar) {
+      showToast('A confirmação da nova senha não confere.');
+      return;
+    }
+
+    const user = auth.currentUser;
+    if (!user || !user.email) {
+      showToast('Sessão expirada. Entre novamente.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const cred = EmailAuthProvider.credential(user.email, senhaAtual);
+      await reauthenticateWithCredential(user, cred);
+      await updatePassword(user, novaSenha);
+      onClose();
+      showToast('Senha alterada com sucesso!');
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        showToast('Senha atual incorreta.');
+      } else {
+        showToast('Não foi possível alterar a senha. Tente novamente.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="flex justify-between items-center">
+        <h2 className="text-xl font-bold font-['Archivo']">Alterar Minha Senha</h2>
+        <button type="button" onClick={onClose} className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg">
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+      <div>
+        <label className="text-xs font-semibold text-neutral-500 mb-1 block">Senha Atual</label>
+        <input
+          type="password"
+          required
+          autoFocus
+          value={senhaAtual}
+          onChange={e => setSenhaAtual(e.target.value)}
+          className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
+        />
+      </div>
+      <div>
+        <label className="text-xs font-semibold text-neutral-500 mb-1 block">Nova Senha (mín. 6 caracteres)</label>
+        <input
+          type="password"
+          required
+          minLength={6}
+          value={novaSenha}
+          onChange={e => setNovaSenha(e.target.value)}
+          className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
+        />
+      </div>
+      <div>
+        <label className="text-xs font-semibold text-neutral-500 mb-1 block">Confirmar Nova Senha</label>
+        <input
+          type="password"
+          required
+          minLength={6}
+          value={confirmar}
+          onChange={e => setConfirmar(e.target.value)}
+          className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
+        />
+      </div>
+      <div className="flex gap-2 pt-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 font-bold rounded-xl text-sm"
+        >
+          Cancelar
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="flex-1 py-2.5 bg-[#e89b24] hover:bg-[#d4891b] disabled:opacity-50 text-[#1c1810] font-bold rounded-xl text-sm shadow"
+        >
+          {saving ? 'Alterando...' : 'Salvar Senha'}
         </button>
       </div>
     </form>

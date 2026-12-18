@@ -26,16 +26,15 @@ import {
   Shield,
   Wallet,
   ArrowUpRight,
-  RotateCcw
+  RotateCcw,
+  KeyRound
 } from 'lucide-react';
 import {
   db,
   auth,
-  googleProvider,
   collection,
   doc,
   getDoc,
-  setDoc,
   onSnapshot,
   query,
   orderBy,
@@ -43,10 +42,11 @@ import {
   writeBatch,
   serverTimestamp,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
-  normalizeEmailId,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  deleteUser,
+  resolveLoginEmail,
   OperationType,
   handleFirestoreError,
   type FirebaseUser
@@ -79,7 +79,12 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [authError, setAuthError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
-  const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [setupNome, setSetupNome] = useState('');
+  const bootstrappingRef = useRef(false);
 
   // Navigation tab
   const [tab, setTab] = useState<'vender' | 'estoque' | 'vendas' | 'fiado' | 'caixa'>('vender');
@@ -136,60 +141,43 @@ export default function App() {
   // Subscribe to Firebase Auth and resolve staff role
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async user => {
+      if (bootstrappingRef.current) return;
+
       setFbUser(user);
-      setUnauthorizedEmail(null);
+      setBlockedReason(null);
       setAuthError('');
 
-      if (!user || !user.email) {
+      if (!user) {
         setCurrentUser(null);
         setAuthReady(true);
         return;
       }
 
-      const emailLower = user.email.toLowerCase();
-      const docId = normalizeEmailId(emailLower);
-
       try {
-        const snap = await getDoc(doc(db, 'usuarios', docId));
+        const snap = await getDoc(doc(db, 'usuarios', user.uid));
         if (snap.exists()) {
           const data = snap.data() as Partial<AppUser>;
-          const role = emailLower === BOOTSTRAPPED_ADMIN_EMAIL ? 'admin' : data.cargo || 'caixa';
-          setCurrentUser({
-            id: docId,
-            nome: data.nome || user.displayName || emailLower.split('@')[0],
-            email: emailLower,
-            cargo: role
-          });
-        } else if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
-          const ownerProfile: AppUser = {
-            id: docId,
-            nome: user.displayName || 'Administrador',
-            email: emailLower,
-            cargo: 'admin'
-          };
-          // Seed owner profile once outside any snapshot listener
-          await setDoc(doc(db, 'usuarios', docId), {
-            ...ownerProfile,
-            updatedAt: serverTimestamp()
-          }).catch(() => {});
-          setCurrentUser(ownerProfile);
+          if (data.ativo === false) {
+            setCurrentUser(null);
+            setBlockedReason('Sua conta está bloqueada. Fale com o administrador do sistema.');
+          } else {
+            setCurrentUser({
+              id: user.uid,
+              nome: data.nome || data.usuario || 'Operador',
+              usuario: data.usuario || (user.email ? user.email.split('@')[0] : 'usuario'),
+              email: data.email || user.email || '',
+              cargo: data.cargo === 'admin' ? 'admin' : 'caixa',
+              ativo: true
+            });
+          }
         } else {
           setCurrentUser(null);
-          setUnauthorizedEmail(emailLower);
+          setBlockedReason('Este usuário não tem cadastro ativo no PDV. Peça acesso ao administrador.');
         }
       } catch (error) {
-        if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
-          setCurrentUser({
-            id: docId,
-            nome: user.displayName || 'Administrador',
-            email: emailLower,
-            cargo: 'admin'
-          });
-        } else {
-          console.error('Erro ao verificar permissão do usuário:', error);
-          setCurrentUser(null);
-          setUnauthorizedEmail(emailLower);
-        }
+        console.error('Erro ao verificar perfil do usuário:', error);
+        setCurrentUser(null);
+        setBlockedReason('Não foi possível validar suas permissões de acesso.');
       } finally {
         setAuthReady(true);
       }
@@ -343,22 +331,124 @@ export default function App() {
   const [buscaCli, setBuscaCli] = useState('');
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  // Auth actions
-  const handleGoogleSignIn = async () => {
+  // Auth actions (Usuário e Senha)
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const { usuario, email } = resolveLoginEmail(loginUser);
+    if (usuario.length < 2 || !loginPass) {
+      setAuthError('Preencha o usuário e a senha.');
+      return;
+    }
+
     setSigningIn(true);
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithEmailAndPassword(auth, email, loginPass);
+      setLoginPass('');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Login cancelado. Tente novamente.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('O navegador bloqueou a janela de login. Permita pop-ups e tente novamente.');
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setAuthError('Usuário ou senha incorretos.');
+      } else if (code === 'auth/too-many-requests') {
+        setAuthError('Muitas tentativas seguidas. Aguarde um instante e tente novamente.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'O login por E-mail/senha precisa ser ativado no Firebase Console (Authentication > Sign-in method > E-mail/senha).'
+        );
       } else {
-        setAuthError('Não foi possível entrar com o Google. Tente novamente.');
+        setAuthError('Não foi possível entrar no sistema. Tente novamente.');
       }
     } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleBootstrapAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNome = setupNome.trim().slice(0, 100);
+    const { usuario, email } = resolveLoginEmail(loginUser);
+    if (!cleanNome) {
+      setAuthError('Informe seu nome.');
+      return;
+    }
+    if (usuario.length < 2) {
+      setAuthError('Escolha um nome de usuário com pelo menos 2 letras ou números (ex: admin).');
+      return;
+    }
+    if (loginPass.length < 6) {
+      setAuthError('A senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+
+    setSigningIn(true);
+    setAuthError('');
+    bootstrappingRef.current = true;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, loginPass);
+      const uid = cred.user.uid;
+
+      const bootSnap = await getDoc(doc(db, 'config', 'bootstrap')).catch(() => null);
+      if (bootSnap && bootSnap.exists()) {
+        await deleteUser(cred.user).catch(() => signOut(auth));
+        setAuthError('O administrador principal já foi cadastrado. Entre com seu usuário e senha.');
+        setAuthMode('login');
+        return;
+      }
+
+      const adminProfile: AppUser = {
+        id: uid,
+        nome: cleanNome,
+        usuario,
+        email,
+        cargo: 'admin',
+        ativo: true
+      };
+
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'config', 'bootstrap'), {
+          adminUid: uid,
+          createdAt: serverTimestamp()
+        });
+        batch.set(doc(db, 'usuarios', uid), {
+          ...adminProfile,
+          updatedAt: serverTimestamp()
+        });
+        await batch.commit();
+      } catch {
+        await deleteUser(cred.user).catch(() => signOut(auth));
+        setAuthError('Já existe um administrador configurado. Entre com seu usuário e senha.');
+        setAuthMode('login');
+        return;
+      }
+
+      setFbUser(cred.user);
+      setCurrentUser(adminProfile);
+      setBlockedReason(null);
+      setLoginPass('');
+      setSetupNome('');
+      setAuthMode('login');
+      showToast('Conta de Administrador criada com sucesso!');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setAuthError('Este usuário já existe. Clique em "Já tenho conta" para entrar.');
+      } else if (code === 'auth/weak-password') {
+        setAuthError('A senha precisa ter pelo menos 6 caracteres.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Ative o método "E-mail/senha" no Firebase Console (Authentication > Sign-in method) para criar o administrador.'
+        );
+      } else {
+        setAuthError('Não foi possível criar o administrador. Tente novamente.');
+      }
+    } finally {
+      bootstrappingRef.current = false;
+      setAuthReady(true);
       setSigningIn(false);
     }
   };
@@ -366,6 +456,7 @@ export default function App() {
   const handleLogout = async () => {
     await signOut(auth);
     setCurrentUser(null);
+    setBlockedReason(null);
     setActiveModal(null);
     setCart({});
   };
@@ -789,8 +880,8 @@ export default function App() {
     );
   }
 
-  // Logged in with Google, but not authorized in /usuarios
-  if (fbUser && unauthorizedEmail) {
+  // Logged in, but blocked or missing profile
+  if (fbUser && blockedReason) {
     return (
       <div className="min-h-screen bg-[#fcfbf9] dark:bg-[#15120c] text-[#1c1810] dark:text-[#f3eee3] flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-white dark:bg-[#1e1910] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-8 shadow-2xl space-y-5 text-center">
@@ -802,25 +893,23 @@ export default function App() {
           <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
-          <h1 className="text-xl font-extrabold font-['Archivo']">Acesso não autorizado</h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            A conta <b className="text-[#1c1810] dark:text-[#f3eee3]">{unauthorizedEmail}</b> ainda não foi liberada no PDV.
-            Peça ao administrador para cadastrar este e-mail em <b>Usuários</b>.
-          </p>
+          <h1 className="text-xl font-extrabold font-['Archivo']">Acesso bloqueado</h1>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">{blockedReason}</p>
           <button
             type="button"
             onClick={handleLogout}
             className="w-full py-3 bg-[#e89b24] hover:bg-[#d4891b] text-[#1c1810] font-['Archivo'] font-extrabold rounded-xl text-sm shadow transition-all"
           >
-            Trocar de conta Google
+            Voltar para o login
           </button>
         </div>
       </div>
     );
   }
 
-  // Login screen (Google Sign-In)
+  // Login / First-run Admin Setup Screen (Usuário e Senha)
   if (!currentUser) {
+    const isSetup = authMode === 'setup';
     return (
       <div className="min-h-screen bg-[#fcfbf9] dark:bg-[#15120c] text-[#1c1810] dark:text-[#f3eee3] flex items-center justify-center p-4 transition-colors duration-200">
         <div className="w-full max-w-md bg-white dark:bg-[#1e1910] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-8 shadow-2xl space-y-6">
@@ -843,36 +932,102 @@ export default function App() {
                 className="h-20 w-auto mx-auto object-contain mix-blend-multiply dark:mix-blend-screen"
               />
             </div>
-            <h1 className="text-2xl font-extrabold font-['Archivo'] tracking-tight">Acesso ao Sistema</h1>
+            <h1 className="text-2xl font-extrabold font-['Archivo'] tracking-tight">
+              {isSetup ? 'Primeiro Acesso — Administrador' : 'Acesso ao Sistema'}
+            </h1>
             <p className="text-sm text-neutral-500">
-              Entre com sua conta Google autorizada para acessar o PDV e o estoque na nuvem.
+              {isSetup
+                ? 'Crie o primeiro usuário Administrador para liberar o PDV e cadastrar sua equipe.'
+                : 'Entre com seu usuário e senha para acessar o PDV.'}
             </p>
           </div>
 
-          {authError && (
-            <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-300 rounded-xl text-sm font-semibold">
-              {authError}
+          <form onSubmit={isSetup ? handleBootstrapAdmin : handlePasswordLogin} className="space-y-4">
+            {authError && (
+              <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-300 rounded-xl text-sm font-semibold">
+                {authError}
+              </div>
+            )}
+
+            {isSetup && (
+              <div>
+                <label className="text-xs font-semibold text-neutral-500 mb-1 block">Seu Nome</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={setupNome}
+                  onChange={e => setSetupNome(e.target.value)}
+                  placeholder="Ex: Antônio"
+                  className="w-full px-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#e89b24]"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="text-xs font-semibold text-neutral-500 mb-1 block">Usuário</label>
+              <div className="relative">
+                <User className="absolute left-3.5 top-3.5 w-4 h-4 text-neutral-400" />
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={loginUser}
+                  onChange={e => setLoginUser(e.target.value)}
+                  placeholder="Ex: admin"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#e89b24]"
+                />
+              </div>
             </div>
-          )}
 
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={handleGoogleSignIn}
-            className="w-full py-3.5 px-4 bg-[#e89b24] hover:bg-[#d4891b] disabled:opacity-60 text-[#1c1810] font-['Archivo'] font-extrabold rounded-xl text-base shadow-lg transition-all flex items-center justify-center gap-3"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.24-.92 2.29-1.97 3l3.18 2.47c1.86-1.71 2.93-4.24 2.93-7.24 0-.39-.04-.78-.23-1.15zM12.17 22c2.65 0 4.88-.88 6.51-2.38l-3.18-2.47c-.88.59-2 .94-3.33.94-2.56 0-4.73-1.73-5.51-4.05H3.38v2.55C5 19.82 8.33 22 12.17 22zM6.66 14.04A5.95 5.95 0 0 1 6.35 12c0-.71.12-1.4.31-2.04V7.41H3.38A9.99 9.99 0 0 0 2.17 12c0 1.61.39 3.14 1.21 4.59l3.28-2.55zm5.51-8.13c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.04 2.97 14.82 2 12.17 2 8.33 2 5 4.18 3.38 7.41l3.28 2.55c.78-2.32 2.95-4.05 5.51-4.05z"
-              />
-            </svg>
-            <span>{signingIn ? 'Entrando...' : 'Entrar com Google'}</span>
-          </button>
+            <div>
+              <label className="text-xs font-semibold text-neutral-500 mb-1 block">
+                {isSetup ? 'Crie uma Senha (mín. 6 caracteres)' : 'Senha'}
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-3.5 w-4 h-4 text-neutral-400" />
+                <input
+                  type="password"
+                  required
+                  minLength={isSetup ? 6 : 1}
+                  autoComplete={isSetup ? 'new-password' : 'current-password'}
+                  value={loginPass}
+                  onChange={e => setLoginPass(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#e89b24]"
+                />
+              </div>
+            </div>
 
-          <p className="text-[11px] text-center text-neutral-400">
-            Autenticação segura via Google · Acesso exclusivo para equipe cadastrada
-          </p>
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="w-full py-3.5 bg-[#e89b24] hover:bg-[#d4891b] disabled:opacity-60 text-[#1c1810] font-['Archivo'] font-extrabold rounded-xl text-base shadow-lg transition-all"
+            >
+              {signingIn
+                ? isSetup
+                  ? 'Criando administrador...'
+                  : 'Entrando...'
+                : isSetup
+                ? 'Criar Administrador e Entrar'
+                : 'Entrar no Sistema'}
+            </button>
+          </form>
+
+          <div className="text-center pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthError('');
+                setAuthMode(isSetup ? 'login' : 'setup');
+              }}
+              className="text-xs font-bold text-[#e89b24] hover:underline"
+            >
+              {isSetup
+                ? 'Já tenho conta — voltar para o login'
+                : 'Primeiro acesso? Criar conta de Administrador'}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -891,7 +1046,7 @@ export default function App() {
             />
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 bg-neutral-100 dark:bg-neutral-800 rounded-xl text-xs font-semibold text-neutral-600 dark:text-neutral-300">
               <User className="w-4 h-4 text-[#e89b24]" />
               <span>
@@ -904,12 +1059,22 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveModal({ type: 'usuarios' })}
                 className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                title="Gerenciar Equipe Autorizada"
+                title="Gerenciar Usuários"
               >
                 <Shield className="w-4 h-4 text-[#e89b24]" />
                 <span className="hidden sm:inline">Usuários</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveModal({ type: 'alterar_senha' })}
+              className="p-2 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              title="Alterar minha senha"
+              aria-label="Alterar minha senha"
+            >
+              <KeyRound className="w-4 h-4 text-neutral-600 dark:text-neutral-300" />
+            </button>
 
             <button
               type="button"

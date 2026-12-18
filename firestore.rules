@@ -26,53 +26,47 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null &&
-        request.auth.token.email is string &&
-        request.auth.token.email_verified == true;
+      return request.auth != null;
     }
 
-    function userEmailLower() {
-      return request.auth.token.email.lower();
+    function userDoc() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
     }
 
-    function userDocId() {
-      return userEmailLower().replace('[^a-z0-9]', '_');
-    }
-
-    function isBootstrappedAdmin() {
-      return isSignedIn() && userEmailLower() == 'antoniolira722@gmail.com';
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/usuarios/$(userDocId())) &&
-        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.email == userEmailLower() &&
-        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'admin'
-      );
+      return hasUserDoc() && userDoc().cargo == 'admin' && userDoc().ativo == true;
     }
 
     function isStaff() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/usuarios/$(userDocId())) &&
-        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.email == userEmailLower() &&
-        (get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'admin' ||
-         get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'caixa')
-      );
+      return hasUserDoc() &&
+        (userDoc().cargo == 'admin' || userDoc().cargo == 'caixa') &&
+        userDoc().ativo == true;
     }
 
     // --- Entity Validation Blueprints ---
+    function isValidBootstrap(data) {
+      return data.keys().hasAll(['adminUid', 'createdAt']) &&
+        data.keys().hasOnly(['adminUid', 'createdAt']) &&
+        isValidId(data.adminUid) &&
+        data.adminUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
     function isValidUsuario(data) {
-      return data.keys().hasAll(['id', 'nome', 'email', 'cargo', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'nome', 'email', 'cargo', 'updatedAt']) &&
+      return data.keys().hasAll(['id', 'nome', 'usuario', 'email', 'cargo', 'ativo', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome', 'usuario', 'email', 'cargo', 'ativo', 'updatedAt']) &&
         isValidId(data.id) &&
         data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 100 &&
+        data.usuario is string && data.usuario.size() >= 2 && data.usuario.size() <= 60 &&
+        data.usuario.matches('^[a-z0-9._\\-]+$') &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
-        data.email == data.email.lower() &&
-        data.id == data.email.replace('[^a-z0-9]', '_') &&
         (data.cargo == 'admin' || data.cargo == 'caixa') &&
+        data.ativo is bool &&
         data.updatedAt == request.time;
     }
 
@@ -167,17 +161,34 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
+    match /config/bootstrap {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidBootstrap(incoming()) &&
+        !exists(/databases/$(database)/documents/config/bootstrap);
+      allow update, delete: if false;
+    }
+
     match /usuarios/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (userId == userDocId() || isAdmin());
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
       allow list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(userId) && isValidUsuario(incoming()) && incoming().id == userId && isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && isValidUsuario(incoming()) &&
+        incoming().id == userId && (
+          isAdmin() ||
+          (userId == request.auth.uid &&
+            incoming().cargo == 'admin' &&
+            incoming().ativo == true &&
+            !exists(/databases/$(database)/documents/config/bootstrap) &&
+            existsAfter(/databases/$(database)/documents/config/bootstrap))
+        );
       allow update: if isSignedIn() && isValidId(userId) && isValidUsuario(incoming()) &&
         incoming().id == existing().id &&
+        incoming().usuario == existing().usuario &&
         incoming().email == existing().email &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cargo', 'updatedAt']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cargo', 'ativo', 'updatedAt']) &&
         isAdmin();
-      allow delete: if isSignedIn() && isValidId(userId) && isAdmin() &&
-        (!('email' in existing()) || existing().email != 'antoniolira722@gmail.com');
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
 
     match /produtos/{produtoId} {
@@ -186,9 +197,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(produtoId) && isValidProduto(incoming()) && incoming().id == produtoId && isAdmin();
       allow update: if isSignedIn() && isValidId(produtoId) && isValidProduto(incoming()) &&
         incoming().id == existing().id && (
-          // Tier 1: Admin can edit all mutable product fields
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'tipo', 'preco', 'custo', 'estoque', 'minimo', 'exemplo', 'updatedAt'])) ||
-          // Tier 2: Caixa operator can only adjust stock during sales
           (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['estoque', 'updatedAt']))
         );
       allow delete: if isSignedIn() && isValidId(produtoId) && isAdmin();
@@ -207,12 +216,10 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().num == existing().num &&
         incoming().ts == existing().ts && (
-          // Action 1: Collect Fiado payment on an active credit sale
           (existing().status == 'ok' && existing().pag == 'Fiado' && existing().fiadoPago == false &&
             incoming().fiadoPago == true &&
             incoming().diff(existing()).affectedKeys().hasOnly(['fiadoPago', 'pagoEm', 'pagoCom', 'updatedAt']) &&
             isStaff()) ||
-          // Action 2: Cancel an active sale (Admin only)
           (existing().status == 'ok' && incoming().status == 'cancelada' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'canceladaEm', 'updatedAt']) &&
             isAdmin())
@@ -255,15 +262,12 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidDateId(caixaId) && isValidCaixa(incoming()) &&
         incoming().id == existing().id &&
         incoming().data == existing().data && (
-          // Action 1: Record sangria while cash register is open
           (existing().status == 'aberto' && incoming().status == 'aberto' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['sangrias', 'updatedAt']) &&
             isStaff()) ||
-          // Action 2: Close open cash register
           (existing().status == 'aberto' && incoming().status == 'fechado' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fechamentoTs', 'operadorFechamento', 'dinheiroContado', 'dinheiroEsperado', 'diferenca', 'updatedAt']) &&
             isStaff()) ||
-          // Action 3: Reopen closed cash register (Admin only)
           (existing().status == 'fechado' && incoming().status == 'aberto' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fundoTroco', 'operadorAbertura', 'aberturaTs', 'updatedAt']) &&
             isAdmin())

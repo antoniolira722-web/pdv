@@ -65,9 +65,10 @@ export interface Customer {
 export interface AppUser {
   id: string;
   nome: string;
+  usuario: string;
   email: string;
   cargo: 'admin' | 'caixa';
-  usuario?: string; // legacy field if old doc exists
+  ativo: boolean;
 }
 
 export interface Sangria {
@@ -101,6 +102,7 @@ export type ActiveModal =
   | { type: 'ask'; msg: string; label: string; danger?: boolean; onConfirm: () => void }
   | { type: 'usuarios' }
   | { type: 'usuario_form'; id?: string }
+  | { type: 'alterar_senha' }
   | { type: 'abrir_caixa'; reopen?: boolean }
   | { type: 'fechar_caixa' }
   | { type: 'sangria' }

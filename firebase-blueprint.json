@@ -1,8 +1,25 @@
 {
   "entities": {
+    "BootstrapConfig": {
+      "title": "Configuração Inicial",
+      "description": "Registro único que bloqueia novos cadastros de administrador após o primeiro acesso.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["adminUid", "createdAt"]
+    },
     "Usuario": {
-      "title": "Usuário Autorizado",
-      "description": "Operador ou administrador autorizado a acessar o PDV Ovos do Grande via conta Google.",
+      "title": "Usuário do Sistema",
+      "description": "Administrador ou operador de caixa autenticado via Firebase Auth (usuário e senha).",
       "type": "object",
       "properties": {
         "id": {
@@ -15,6 +32,12 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "usuario": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "pattern": "^[a-z0-9._-]+$"
+        },
         "email": {
           "type": "string",
           "format": "email",
@@ -24,12 +47,15 @@
           "type": "string",
           "enum": ["admin", "caixa"]
         },
+        "ativo": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["id", "nome", "email", "cargo"]
+      "required": ["id", "nome", "usuario", "email", "cargo", "ativo"]
     },
     "Produto": {
       "title": "Produto",
@@ -305,9 +331,13 @@
     }
   },
   "firestore": {
+    "/config/bootstrap": {
+      "schema": { "$ref": "#/entities/BootstrapConfig" },
+      "description": "Sentinela única de inicialização do primeiro administrador."
+    },
     "/usuarios/{userId}": {
       "schema": { "$ref": "#/entities/Usuario" },
-      "description": "Usuários autorizados (administradores e operadores de caixa) identificados pelo e-mail Google normalizado."
+      "description": "Administradores e operadores de caixa indexados pelo UID do Firebase Auth."
     },
     "/produtos/{produtoId}": {
       "schema": { "$ref": "#/entities/Produto" },
