@@ -1,8 +1,274 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Global default-deny safety net
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function userDocId() {
+      return userEmailLower().replace('[^a-z0-9]', '_');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && userEmailLower() == 'antoniolira722@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/usuarios/$(userDocId())) &&
+        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.email == userEmailLower() &&
+        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'admin'
+      );
+    }
+
+    function isStaff() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/usuarios/$(userDocId())) &&
+        get(/databases/$(database)/documents/usuarios/$(userDocId())).data.email == userEmailLower() &&
+        (get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'admin' ||
+         get(/databases/$(database)/documents/usuarios/$(userDocId())).data.cargo == 'caixa')
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUsuario(data) {
+      return data.keys().hasAll(['id', 'nome', 'email', 'cargo', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome', 'email', 'cargo', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        data.email == data.email.lower() &&
+        data.id == data.email.replace('[^a-z0-9]', '_') &&
+        (data.cargo == 'admin' || data.cargo == 'caixa') &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidProduto(data) {
+      return data.keys().hasAll(['id', 'nome', 'tipo', 'preco', 'custo', 'estoque', 'minimo', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome', 'tipo', 'preco', 'custo', 'estoque', 'minimo', 'exemplo', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 140 &&
+        data.tipo in ['branco', 'vermelho', 'caipira', 'codorna', 'outro'] &&
+        data.preco is number && data.preco >= 0 && data.preco <= 1000000 &&
+        data.custo is number && data.custo >= 0 && data.custo <= 1000000 &&
+        data.estoque is number && data.estoque >= 0 && data.estoque <= 10000000 &&
+        data.minimo is number && data.minimo >= 0 && data.minimo <= 1000000 &&
+        (!('exemplo' in data) || data.exemplo is bool) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidVenda(data) {
+      return data.keys().hasAll(['id', 'num', 'ts', 'itens', 'subtotal', 'desconto', 'total', 'pag', 'cliente', 'clienteId', 'recebido', 'troco', 'status', 'fiadoPago', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'num', 'ts', 'itens', 'subtotal', 'desconto', 'total', 'pag', 'cliente', 'clienteId', 'recebido', 'troco', 'status', 'canceladaEm', 'fiadoPago', 'pagoEm', 'pagoCom', 'operador', 'operadorUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.num is number && data.num >= 1 &&
+        data.ts is number && data.ts > 0 &&
+        data.itens is list && data.itens.size() >= 1 && data.itens.size() <= 100 && data.itens[0] is map &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.desconto is number && data.desconto >= 0 &&
+        data.total is number && data.total >= 0 &&
+        data.pag in ['Dinheiro', 'PIX', 'Débito', 'Crédito', 'Fiado'] &&
+        data.cliente is string && data.cliente.size() <= 120 &&
+        data.clienteId is string && data.clienteId.size() <= 128 &&
+        data.recebido is number && data.recebido >= 0 &&
+        data.troco is number && data.troco >= 0 &&
+        data.status in ['ok', 'cancelada'] &&
+        (!('canceladaEm' in data) || data.canceladaEm is number) &&
+        data.fiadoPago is bool &&
+        (!('pagoEm' in data) || data.pagoEm is number) &&
+        (!('pagoCom' in data) || (data.pagoCom is string && data.pagoCom.size() <= 40)) &&
+        (!('operador' in data) || (data.operador is string && data.operador.size() <= 100)) &&
+        (!('operadorUid' in data) || (data.operadorUid is string && data.operadorUid.size() <= 128)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidMov(data) {
+      return data.keys().hasAll(['id', 'ts', 'prod', 'nome', 'tipo', 'qtd', 'custo', 'obs', 'operador', 'operadorUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ts', 'prod', 'nome', 'tipo', 'qtd', 'custo', 'obs', 'operador', 'operadorUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.ts is number && data.ts > 0 &&
+        isValidId(data.prod) &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 140 &&
+        data.tipo in ['entrada', 'perda', 'contagem'] &&
+        data.qtd is number &&
+        data.custo is number && data.custo >= 0 &&
+        data.obs is string && data.obs.size() <= 300 &&
+        data.operador is string && data.operador.size() >= 1 && data.operador.size() <= 100 &&
+        data.operadorUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidCliente(data) {
+      return data.keys().hasAll(['id', 'criado', 'nome', 'tel', 'end', 'limite', 'obs', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'criado', 'nome', 'tel', 'end', 'limite', 'obs', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.criado is number && data.criado > 0 &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 120 &&
+        data.tel is string && data.tel.size() <= 30 &&
+        data.end is string && data.end.size() <= 200 &&
+        data.limite is number && data.limite >= 0 && data.limite <= 1000000 &&
+        data.obs is string && data.obs.size() <= 300 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidCaixa(data) {
+      return data.keys().hasAll(['id', 'data', 'aberturaTs', 'fundoTroco', 'sangrias', 'status', 'operadorAbertura', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'data', 'aberturaTs', 'fechamentoTs', 'fundoTroco', 'sangrias', 'status', 'operadorAbertura', 'operadorFechamento', 'dinheiroContado', 'dinheiroEsperado', 'diferenca', 'updatedAt']) &&
+        isValidDateId(data.id) &&
+        isValidDateId(data.data) &&
+        data.id == data.data &&
+        data.aberturaTs is number && data.aberturaTs > 0 &&
+        (!('fechamentoTs' in data) || data.fechamentoTs is number) &&
+        data.fundoTroco is number && data.fundoTroco >= 0 && data.fundoTroco <= 1000000 &&
+        data.sangrias is list && data.sangrias.size() <= 100 &&
+        (data.sangrias.size() == 0 || data.sangrias[0] is map) &&
+        data.status in ['aberto', 'fechado'] &&
+        data.operadorAbertura is string && data.operadorAbertura.size() >= 1 && data.operadorAbertura.size() <= 100 &&
+        (!('operadorFechamento' in data) || (data.operadorFechamento is string && data.operadorFechamento.size() <= 100)) &&
+        (!('dinheiroContado' in data) || (data.dinheiroContado is number && data.dinheiroContado >= 0)) &&
+        (!('dinheiroEsperado' in data) || data.dinheiroEsperado is number) &&
+        (!('diferenca' in data) || data.diferenca is number) &&
+        data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    match /usuarios/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == userDocId() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && isValidUsuario(incoming()) && incoming().id == userId && isAdmin();
+      allow update: if isSignedIn() && isValidId(userId) && isValidUsuario(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cargo', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin() &&
+        (!('email' in existing()) || existing().email != 'antoniolira722@gmail.com');
+    }
+
+    match /produtos/{produtoId} {
+      allow get: if isValidId(produtoId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isSignedIn() && isValidId(produtoId) && isValidProduto(incoming()) && incoming().id == produtoId && isAdmin();
+      allow update: if isSignedIn() && isValidId(produtoId) && isValidProduto(incoming()) &&
+        incoming().id == existing().id && (
+          // Tier 1: Admin can edit all mutable product fields
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'tipo', 'preco', 'custo', 'estoque', 'minimo', 'exemplo', 'updatedAt'])) ||
+          // Tier 2: Caixa operator can only adjust stock during sales
+          (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['estoque', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(produtoId) && isAdmin();
+    }
+
+    match /vendas/{vendaId} {
+      allow get: if isValidId(vendaId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isSignedIn() && isValidId(vendaId) && isValidVenda(incoming()) &&
+        incoming().id == vendaId &&
+        incoming().status == 'ok' &&
+        incoming().operadorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isStaff();
+      allow update: if isSignedIn() && isValidId(vendaId) && isValidVenda(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().num == existing().num &&
+        incoming().ts == existing().ts && (
+          // Action 1: Collect Fiado payment on an active credit sale
+          (existing().status == 'ok' && existing().pag == 'Fiado' && existing().fiadoPago == false &&
+            incoming().fiadoPago == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fiadoPago', 'pagoEm', 'pagoCom', 'updatedAt']) &&
+            isStaff()) ||
+          // Action 2: Cancel an active sale (Admin only)
+          (existing().status == 'ok' && incoming().status == 'cancelada' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'canceladaEm', 'updatedAt']) &&
+            isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    match /movs/{movId} {
+      allow get: if isValidId(movId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isSignedIn() && isValidId(movId) && isValidMov(incoming()) &&
+        incoming().id == movId &&
+        isAdmin() &&
+        existsAfter(/databases/$(database)/documents/produtos/$(incoming().prod));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /clientes/{clienteId} {
+      allow get: if isValidId(clienteId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isSignedIn() && isValidId(clienteId) && isValidCliente(incoming()) &&
+        incoming().id == clienteId &&
+        isStaff();
+      allow update: if isSignedIn() && isValidId(clienteId) && isValidCliente(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().criado == existing().criado &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'tel', 'end', 'limite', 'obs', 'updatedAt']) &&
+        isStaff();
+      allow delete: if isSignedIn() && isValidId(clienteId) && isAdmin();
+    }
+
+    match /caixas/{caixaId} {
+      allow get: if isValidDateId(caixaId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isSignedIn() && isValidDateId(caixaId) && isValidCaixa(incoming()) &&
+        incoming().id == caixaId &&
+        incoming().status == 'aberto' &&
+        isStaff();
+      allow update: if isSignedIn() && isValidDateId(caixaId) && isValidCaixa(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().data == existing().data && (
+          // Action 1: Record sangria while cash register is open
+          (existing().status == 'aberto' && incoming().status == 'aberto' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['sangrias', 'updatedAt']) &&
+            isStaff()) ||
+          // Action 2: Close open cash register
+          (existing().status == 'aberto' && incoming().status == 'fechado' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fechamentoTs', 'operadorFechamento', 'dinheiroContado', 'dinheiroEsperado', 'diferenca', 'updatedAt']) &&
+            isStaff()) ||
+          // Action 3: Reopen closed cash register (Admin only)
+          (existing().status == 'fechado' && incoming().status == 'aberto' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fundoTroco', 'operadorAbertura', 'aberturaTs', 'updatedAt']) &&
+            isAdmin())
+        );
+      allow delete: if false;
     }
   }
 }
