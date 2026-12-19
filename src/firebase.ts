@@ -1,16 +1,4 @@
-import { initializeApp, getApps, deleteApp } from 'firebase/app';
-import {
-  getAuth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  updatePassword,
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  deleteUser,
-  type User as FirebaseUser
-} from 'firebase/auth';
+import { initializeApp } from 'firebase/app';
 import {
   getFirestore,
   collection,
@@ -43,48 +31,6 @@ const config = {
 const app = initializeApp(config);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-
-export const USERNAME_DOMAIN = 'ovosdogrande.app';
-
-/**
- * Converts a short username (e.g. "admin" or "joao") to an internal email
- * for Firebase Auth Email/Password, or preserves a full email if "@" is present.
- */
-export function resolveLoginEmail(input: string): { usuario: string; email: string } {
-  const cleaned = input.trim().toLowerCase();
-  if (cleaned.includes('@')) {
-    const localPart = cleaned.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'usuario';
-    return { usuario: localPart.slice(0, 60), email: cleaned.slice(0, 160) };
-  }
-  const safeUser = cleaned.replace(/[^a-z0-9._-]/g, '');
-  return {
-    usuario: safeUser.slice(0, 60),
-    email: `${safeUser}@${USERNAME_DOMAIN}`.slice(0, 160)
-  };
-}
-
-/**
- * Creates a Firebase Auth Email/Password account using an isolated secondary
- * app instance so the currently signed-in Admin session is never interrupted.
- */
-export async function createOperatorAuthAccount(
-  email: string,
-  password: string
-): Promise<string> {
-  const appName = 'odg-operator-creator';
-  const existing = getApps().find(a => a.name === appName);
-  const secondaryApp = existing || initializeApp(config, appName);
-  const secondaryAuth = getAuth(secondaryApp);
-  try {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
-    const uid = cred.user.uid;
-    await signOut(secondaryAuth);
-    return uid;
-  } finally {
-    await deleteApp(secondaryApp).catch(() => {});
-  }
-}
 
 export enum OperationType {
   CREATE = 'create',
@@ -102,13 +48,6 @@ export interface FirestoreErrorInfo {
   authInfo: {
     userId?: string | null;
     email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
   };
 }
 
@@ -119,18 +58,7 @@ export function handleFirestoreError(
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map(provider => ({
-          providerId: provider.providerId,
-          email: provider.email
-        })) || []
-    },
+    authInfo: {},
     operationType,
     path
   };
@@ -163,14 +91,5 @@ export {
   orderBy,
   limit,
   writeBatch,
-  serverTimestamp,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  updatePassword,
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  deleteUser,
-  type FirebaseUser
+  serverTimestamp
 };
