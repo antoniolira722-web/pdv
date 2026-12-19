@@ -1709,14 +1709,50 @@ export default function App() {
           const totalVendasHoje = todayVendas.reduce((s, v) => s + v.total, 0);
           const expectedCashInDrawer = (cx?.fundoTroco || 0) + todayDinheiroTotal - totalSangriasHoje;
 
-          return (
+           return (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-2xl font-bold font-['Archivo']">Abertura e Fechamento de Caixa</h2>
                   <p className="text-sm text-neutral-500">Controle o fundo de troco, sangrias e o fechamento do caixa diário.</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {currentUser?.cargo === 'admin' && (
+                    <button
+                      onClick={() => {
+                        setActiveModal({
+                          type: 'ask',
+                          msg: 'Deseja apagar todas as vendas registradas e zerar o caixa de simulação? Esta ação limpará o histórico de vendas.',
+                          label: 'Zerar Vendas e Caixa',
+                          onConfirm: async () => {
+                            try {
+                              for (const v of Object.values(vendas)) {
+                                if (v.status !== 'cancelada') {
+                                  for (const i of v.itens) {
+                                    const p = produtos[i.id];
+                                    if (p) {
+                                      await setDoc(doc(db, 'produtos', p.id), { ...p, estoque: p.estoque + i.qtd });
+                                    }
+                                  }
+                                }
+                                await deleteDoc(doc(db, 'vendas', v.id));
+                              }
+                              if (currentCaixa) {
+                                await deleteDoc(doc(db, 'caixas', todayKey));
+                              }
+                              setActiveModal(null);
+                              showToast('Vendas de simulação limpas e caixa zerado com sucesso!');
+                            } catch {
+                              showToast('Erro ao zerar dados.');
+                            }
+                          }
+                        });
+                      }}
+                      className="px-4 py-2.5 bg-red-100 dark:bg-red-950/40 hover:bg-red-200 text-red-700 dark:text-red-300 font-bold rounded-xl text-sm border border-red-300 dark:border-red-900"
+                    >
+                      🗑️ Zerar Simulação
+                    </button>
+                  )}
                   {!isOpen ? (
                     <button
                       onClick={() => setActiveModal({ type: 'abrir_caixa' })}
