@@ -2334,29 +2334,23 @@ export default function App() {
               );
             })()}
 
-            {/* PRODUTO MODAL */}
+                        {/* PRODUTO MODAL */}
             {activeModal.type === 'produto' && (() => {
               const pid = activeModal.id;
               const existing = pid ? produtos[pid] : null;
-              const [pnome, setPnome] = useState(existing?.nome || '');
-              const [ptipo, setPtipo] = useState<any>(existing?.tipo || 'branco');
-              const [ppreco, setPpreco] = useState(existing ? String(existing.preco) : '');
-              const [pcusto, setPcusto] = useState(existing ? String(existing.custo) : '');
-              const [pminimo, setPminimo] = useState(existing ? String(existing.minimo) : '5');
-              const [pEstoqueIni, setPEstoqueIni] = useState('');
 
               const handleSaveProd = async (e: React.FormEvent) => {
                 e.preventDefault();
-                if (!pnome.trim()) return;
-                const pVal = parseFloat(ppreco.replace(',', '.')) || 0;
-                const cVal = parseFloat(pcusto.replace(',', '.')) || 0;
-                const minVal = parseInt(pminimo, 10) || 0;
-                const estVal = pid ? (existing?.estoque || 0) : (parseInt(pEstoqueIni, 10) || 0);
+                if (!modalProdNome.trim()) return;
+                const pVal = parseFloat(modalProdPreco.replace(',', '.')) || 0;
+                const cVal = parseFloat(modalProdCusto.replace(',', '.')) || 0;
+                const minVal = parseInt(modalProdMinimo, 10) || 0;
+                const estVal = pid ? (existing?.estoque || 0) : (parseInt(modalProdEstoqueIni, 10) || 0);
 
                 const prodObj: Product = {
                   id: pid || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
-                  nome: pnome.trim(),
-                  tipo: ptipo,
+                  nome: modalProdNome.trim(),
+                  tipo: modalProdTipo,
                   preco: pVal,
                   custo: cVal,
                   minimo: minVal,
@@ -2412,8 +2406,8 @@ export default function App() {
                     <input
                       type="text"
                       required
-                      value={pnome}
-                      onChange={e => setPnome(e.target.value)}
+                      value={modalProdNome}
+                      onChange={e => setModalProdNome(e.target.value)}
                       placeholder="Ex: Bandeja 30 ovos brancos"
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                     />
@@ -2422,8 +2416,8 @@ export default function App() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-500 mb-1 block">Tipo</label>
                       <select
-                        value={ptipo}
-                        onChange={e => setPtipo(e.target.value)}
+                        value={modalProdTipo}
+                        onChange={e => setModalProdTipo(e.target.value)}
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       >
                         {Object.entries(TIPOS).map(([k, v]) => (
@@ -2436,8 +2430,8 @@ export default function App() {
                       <input
                         type="number"
                         min="0"
-                        value={pminimo}
-                        onChange={e => setPminimo(e.target.value)}
+                        value={modalProdMinimo}
+                        onChange={e => setModalProdMinimo(e.target.value)}
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
                     </div>
@@ -2449,8 +2443,8 @@ export default function App() {
                         type="number"
                         step="0.01"
                         required
-                        value={ppreco}
-                        onChange={e => setPpreco(e.target.value)}
+                        value={modalProdPreco}
+                        onChange={e => setModalProdPreco(e.target.value)}
                         placeholder="0,00"
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
@@ -2460,8 +2454,8 @@ export default function App() {
                       <input
                         type="number"
                         step="0.01"
-                        value={pcusto}
-                        onChange={e => setPcusto(e.target.value)}
+                        value={modalProdCusto}
+                        onChange={e => setModalProdCusto(e.target.value)}
                         placeholder="0,00"
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
@@ -2473,8 +2467,8 @@ export default function App() {
                       <input
                         type="number"
                         min="0"
-                        value={pEstoqueIni}
-                        onChange={e => setPEstoqueIni(e.target.value)}
+                        value={modalProdEstoqueIni}
+                        onChange={e => setModalProdEstoqueIni(e.target.value)}
                         placeholder="0"
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
@@ -2508,13 +2502,10 @@ export default function App() {
               );
             })()}
 
-            {/* MOV MODAL */}
+                        {/* MOV MODAL */}
             {activeModal.type === 'mov' && (() => {
               const { id, tipo } = activeModal;
               const p = produtos[id];
-              const [qtd, setQtd] = useState('');
-              const [custoUnit, setCustoUnit] = useState(p ? String(p.custo || '') : '');
-              const [obs, setObs] = useState('');
 
               if (!p) return null;
               const titles = {
@@ -2525,7 +2516,7 @@ export default function App() {
 
               const handleSaveMov = async (e: React.FormEvent) => {
                 e.preventDefault();
-                const qNum = parseFloat(qtd.replace(',', '.')) || 0;
+                const qNum = parseFloat(modalMovQtd.replace(',', '.')) || 0;
                 if (tipo !== 'contagem' && qNum <= 0) {
                   showToast('Informe a quantidade.');
                   return;
@@ -2547,7 +2538,7 @@ export default function App() {
                   movQtd = qNum - curEst;
                 }
 
-                const cVal = tipo === 'entrada' ? (parseFloat(custoUnit.replace(',', '.')) || p.custo) : p.custo;
+                const cVal = tipo === 'entrada' ? (parseFloat(modalMovCustoUnit.replace(',', '.')) || p.custo) : p.custo;
                 const mId = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
                 try {
@@ -2559,7 +2550,7 @@ export default function App() {
                     tipo,
                     qtd: movQtd,
                     custo: cVal,
-                    obs: obs.trim() || (tipo === 'perda' ? 'Quebra / Avaria' : '')
+                    obs: modalMovObs.trim() || (tipo === 'perda' ? 'Quebra / Avaria' : '')
                   });
 
                   await setDoc(doc(db, 'produtos', id), {
@@ -2595,8 +2586,8 @@ export default function App() {
                       step="any"
                       required
                       autoFocus
-                      value={qtd}
-                      onChange={e => setQtd(e.target.value)}
+                      value={modalMovQtd}
+                      onChange={e => setModalMovQtd(e.target.value)}
                       placeholder="0"
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm font-semibold"
                     />
@@ -2608,8 +2599,8 @@ export default function App() {
                         <input
                           type="number"
                           step="0.01"
-                          value={custoUnit}
-                          onChange={e => setCustoUnit(e.target.value)}
+                          value={modalMovCustoUnit}
+                          onChange={e => setModalMovCustoUnit(e.target.value)}
                           className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                         />
                       </div>
@@ -2617,8 +2608,8 @@ export default function App() {
                         <label className="text-xs font-semibold text-neutral-500 mb-1 block">Fornecedor / Obs.</label>
                         <input
                           type="text"
-                          value={obs}
-                          onChange={e => setObs(e.target.value)}
+                          value={modalMovObs}
+                          onChange={e => setModalMovObs(e.target.value)}
                           placeholder="Ex: Granja São José"
                           className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                         />
@@ -2629,8 +2620,8 @@ export default function App() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-500 mb-1 block">Motivo / Observação</label>
                       <select
-                        value={obs}
-                        onChange={e => setObs(e.target.value)}
+                        value={modalMovObs}
+                        onChange={e => setModalMovObs(e.target.value)}
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       >
                         <option value="Quebra">Quebra no transporte/manuseio</option>
@@ -2659,22 +2650,15 @@ export default function App() {
               );
             })()}
 
-            {/* CLIENTE MODAL */}
+                        {/* CLIENTE MODAL */}
             {activeModal.type === 'cliente' && (() => {
               const cid = activeModal.id;
-              const pre = activeModal.preName || '';
               const existing = cid ? clientes[cid] : null;
-
-              const [nome, setNome] = useState(existing?.nome || pre);
-              const [tel, setTel] = useState(existing?.tel || '');
-              const [end, setEnd] = useState(existing?.end || '');
-              const [limite, setLimite] = useState(existing ? (existing.limite ? String(existing.limite) : '') : '');
-              const [obs, setObs] = useState(existing?.obs || '');
 
               const handleSaveClient = async (e: React.FormEvent) => {
                 e.preventDefault();
-                if (!nome.trim()) return;
-                const dup = findClientByName(nome);
+                if (!modalCliNome.trim()) return;
+                const dup = findClientByName(modalCliNome);
                 if (dup && dup.id !== cid) {
                   showToast('Já existe um cliente cadastrado com este nome.');
                   return;
@@ -2683,11 +2667,11 @@ export default function App() {
                 const cliObj: Customer = {
                   id: cid || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
                   criado: existing?.criado || Date.now(),
-                  nome: nome.trim(),
-                  tel: tel.trim(),
-                  end: end.trim(),
-                  limite: parseFloat(limite.replace(',', '.')) || 0,
-                  obs: obs.trim()
+                  nome: modalCliNome.trim(),
+                  tel: modalCliTel.trim(),
+                  end: modalCliEnd.trim(),
+                  limite: parseFloat(modalCliLimite.replace(',', '.')) || 0,
+                  obs: modalCliObs.trim()
                 };
 
                 try {
@@ -2733,8 +2717,8 @@ export default function App() {
                       type="text"
                       required
                       autoFocus
-                      value={nome}
-                      onChange={e => setNome(e.target.value)}
+                      value={modalCliNome}
+                      onChange={e => setModalCliNome(e.target.value)}
                       placeholder="Ex: Maria Silva"
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                     />
@@ -2744,8 +2728,8 @@ export default function App() {
                       <label className="text-xs font-semibold text-neutral-500 mb-1 block">Telefone / WhatsApp</label>
                       <input
                         type="tel"
-                        value={tel}
-                        onChange={e => setTel(e.target.value)}
+                        value={modalCliTel}
+                        onChange={e => setModalCliTel(e.target.value)}
                         placeholder="(85) 99999-0000"
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
@@ -2755,8 +2739,8 @@ export default function App() {
                       <input
                         type="number"
                         step="0.01"
-                        value={limite}
-                        onChange={e => setLimite(e.target.value)}
+                        value={modalCliLimite}
+                        onChange={e => setModalCliLimite(e.target.value)}
                         placeholder="Sem limite"
                         className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                       />
@@ -2766,8 +2750,8 @@ export default function App() {
                     <label className="text-xs font-semibold text-neutral-500 mb-1 block">Endereço</label>
                     <input
                       type="text"
-                      value={end}
-                      onChange={e => setEnd(e.target.value)}
+                      value={modalCliEnd}
+                      onChange={e => setModalCliEnd(e.target.value)}
                       placeholder="Rua, número, bairro"
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                     />
@@ -2776,8 +2760,8 @@ export default function App() {
                     <label className="text-xs font-semibold text-neutral-500 mb-1 block">Observação</label>
                     <input
                       type="text"
-                      value={obs}
-                      onChange={e => setObs(e.target.value)}
+                      value={modalCliObs}
+                      onChange={e => setModalCliObs(e.target.value)}
                       placeholder="Ex: Paga todo dia 5"
                       className="w-full py-2 px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-sm"
                     />
